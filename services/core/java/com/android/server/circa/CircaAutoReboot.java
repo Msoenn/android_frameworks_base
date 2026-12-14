@@ -19,6 +19,7 @@ package com.android.server.circa;
 import android.app.ActivityManager;
 import android.app.AlarmManager;
 import android.app.KeyguardManager;
+import android.app.trust.TrustManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -51,6 +52,10 @@ import java.util.List;
  * <p>"Locked" is {@link KeyguardManager#isDeviceLocked(int)}: a PIN is set and it has not been
  * entered. On the watch the face and apps may run over a locked keyguard, so a due restart waits
  * while the screen is on or a workout is recording, and checks again every few minutes.
+ *
+ * <p>A trust agent ("Stay unlocked on wrist") keeps the device unlocked while the keyguard is up, and
+ * revoking that trust (the watch taken off) locks the device without any keyguard change. So trust
+ * changes are watched too: a revoke arms the countdown like a lock does.
  */
 final class CircaAutoReboot {
     private static final String TAG = "CircaAutoReboot";
@@ -119,6 +124,29 @@ final class CircaAutoReboot {
                 evaluateSafely("user unlocked");
             }
         }, new IntentFilter(Intent.ACTION_USER_UNLOCKED), null, mHandler);
+        TrustManager trust = mContext.getSystemService(TrustManager.class);
+        if (trust != null) {
+            trust.registerTrustListener(new TrustManager.TrustListener() {
+                @Override
+                public void onTrustChanged(boolean enabled, boolean newlyUnlocked, int userId,
+                        int flags, List<String> trustGrantedMessages) {
+                    // Called on TrustManager's own handler; evaluate on ours.
+                    mHandler.post(() -> evaluateSafely(enabled ? "trust granted" : "trust revoked"));
+                }
+
+                @Override
+                public void onTrustManagedChanged(boolean enabled, int userId) {}
+
+                @Override
+                public void onTrustError(CharSequence message) {}
+
+                @Override
+                public void onEnabledTrustAgentsChanged(int userId) {}
+
+                @Override
+                public void onIsActiveUnlockRunningChanged(boolean isRunning, int userId) {}
+            });
+        }
         mHandler.post(() -> evaluateSafely("init"));
     }
 
